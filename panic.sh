@@ -1,5 +1,8 @@
 #!/system/bin/sh
 # 紧急恢复：清空所有网关规则，恢复本机网络
+PATH=/system/bin:/system/xbin:/data/adb/ksu/bin:$PATH
+export PATH
+
 D=/data/adb/gateway
 M="mangle"
 log(){ printf '[%s] %s\n' "$(date '+%F %T')" "$*" >> $D/gateway.log; }
@@ -58,11 +61,19 @@ pkill -x mihomo 2>/dev/null
 pkill -f "$D/watchdog.sh" 2>/dev/null
 
 KEEP_STATE="$1"
-[ "$KEEP_STATE" != "keep" ] && echo "stopped" > /data/adb/gateway/last_state 2>/dev/null
+if [ "$KEEP_STATE" = "keep" ]; then
+  # 内核意外退出：保留 last_state=running，让 daemon 继续自愈
+  STAGE_VAL="degraded"
+  MSG_VAL="内核已停止，等待自动恢复"
+else
+  echo "stopped" > /data/adb/gateway/last_state 2>/dev/null
+  STAGE_VAL="stopped"
+  MSG_VAL="已停止，规则已清空"
+fi
 
 {
-  echo "STAGE=stopped"
-  echo "MSG=已停止，规则已清空"
+  echo "STAGE=$STAGE_VAL"
+  echo "MSG=$MSG_VAL"
   echo "TS=$(date +%s)"
 } > /data/adb/gateway/startup.state 2>/dev/null
 

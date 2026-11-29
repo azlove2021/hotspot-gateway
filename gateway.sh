@@ -6,6 +6,9 @@
 #   gateway.sh stop           # 停止并恢复网络
 #   gateway.sh panic          # 强制恢复（异常保命）
 #   gateway.sh status
+PATH=/system/bin:/system/xbin:/data/adb/ksu/bin:$PATH
+export PATH
+
 DIR=/data/adb/gateway
 TP=$DIR/tproxy.sh
 TPL=$DIR/tproxy.conf.tmpl
@@ -87,16 +90,29 @@ selfcheck(){   # 0=健康 1=整体不通 2=本机被代理但境外不通
 start(){
   MODE="$1"
 
-  # 防并发：App 点击 + daemon 自愈可能同时触发启动
-  LOCK=$DIR/.start.lock
-  if command -v flock >/dev/null 2>&1; then
-    exec 9>"$LOCK"
-    if ! flock -n 9; then
-      log "已有启动进程在跑，忽略本次重复请求"
+  # 防并发：App 点击 + daemon 自愈可能同时触发。
+  # 用 mkdir 的原子性做锁——flock 在 mksh 下不会把 fd 传给子进程，
+  # 会恒定报 Bad file descriptor 导致假阳性（实测自愈 100% 失效，2026-11-29）
+  LOCKDIR=$DIR/.startlock
+  if ! mkdir "$LOCKDIR" 2>/dev/null; then
+    AGE=0
+    if [ -d "$LOCKDIR" ]; then
+      MT=$(stat -c %Y "$LOCKDIR" 2>/dev/null)
+      case "$MT" in ''|*[!0-9]*) MT=0 ;; esac
+      NOWTS=$(date +%s)
+      AGE=$(( NOWTS - MT ))
+    fi
+    if [ "$AGE" -gt 120 ]; then
+      log "清理陈旧启动锁（${AGE}s）"
+      rmdir "$LOCKDIR" 2>/dev/null
+      mkdir "$LOCKDIR" 2>/dev/null || { echo "启动进行中，请稍候"; return 0; }
+    else
+      log "已有启动进程在跑（${AGE}s），忽略本次重复请求"
       echo "启动进行中，请稍候"
       return 0
     fi
   fi
+  trap 'rmdir "$LOCKDIR" 2>/dev/null' EXIT INT TERM
   log "=== start ($MODE) ==="
   # 冻结旧守护；只有存在残留规则时才做全量清理（省 4 秒）
   touch $DIR/stopping

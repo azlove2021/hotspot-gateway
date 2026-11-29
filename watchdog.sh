@@ -1,5 +1,8 @@
 #!/system/bin/sh
 # 守护：mihomo 挂了/端口消失/国内网络连续失败 → 自动 panic 恢复
+PATH=/system/bin:/system/xbin:/data/adb/ksu/bin:$PATH
+export PATH
+
 D=/data/adb/gateway
 LOG=$D/watchdog.log
 wlog(){ printf '[%s] %s\n' "$(date '+%F %T')" "$*" >> $LOG; }
