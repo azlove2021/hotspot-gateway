@@ -86,6 +86,17 @@ selfcheck(){   # 0=健康 1=整体不通 2=本机被代理但境外不通
 
 start(){
   MODE="$1"
+
+  # 防并发：App 点击 + daemon 自愈可能同时触发启动
+  LOCK=$DIR/.start.lock
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$LOCK"
+    if ! flock -n 9; then
+      log "已有启动进程在跑，忽略本次重复请求"
+      echo "启动进行中，请稍候"
+      return 0
+    fi
+  fi
   log "=== start ($MODE) ==="
   # 冻结旧守护；只有存在残留规则时才做全量清理（省 4 秒）
   touch $DIR/stopping

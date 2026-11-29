@@ -1,6 +1,9 @@
 #!/system/bin/sh
 # 热点网关 root 守护：给 App 提供命令执行通道 + 心跳保活
 # 协议：App 写 files/seq（序号）与 files/cmd（命令）；守护执行后写 files/out 并更新 files/done
+PATH=/system/bin:/system/xbin:/data/adb/ksu/bin:$PATH
+export PATH
+
 D=/data/adb/gateway
 APPD=/data/data/com.dsh.gateway/files
 LOG=$D/daemon.log
@@ -15,8 +18,17 @@ PIDFILE=$D/daemon.pid
 if [ -f "$PIDFILE" ]; then
   OLD=$(cat "$PIDFILE" 2>/dev/null)
   if [ -n "$OLD" ] && [ "$OLD" != "$$" ] && kill -0 "$OLD" 2>/dev/null; then
-    log "已有实例 pid=$OLD，本实例退出"
-    exit 0
+    # 二次确认：该 PID 的 cmdline 必须真的包含 daemon.sh，否则是 PID 复用
+    OLDCMD=$(tr '\0' ' ' < "/proc/$OLD/cmdline" 2>/dev/null)
+    case "$OLDCMD" in
+      *daemon.sh*)
+        log "已有实例 pid=$OLD，本实例退出"
+        exit 0
+        ;;
+      *)
+        log "pidfile 残留（$OLD 已被其他进程占用：${OLDCMD:0:40}），继续启动"
+        ;;
+    esac
   fi
 fi
 echo $$ > "$PIDFILE"
