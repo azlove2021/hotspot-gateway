@@ -9,6 +9,7 @@ echo "时间        : $(date '+%F %T')"
 echo "内核 mihomo : $(pgrep -x mihomo | head -1 || echo '未运行')"
 echo "守护 daemon : $(ps -A -o PID,ARGS 2>/dev/null | awk '$2=="sh" && $3=="/data/adb/gateway/daemon.sh"{print $1; exit}')"
 echo "看护 watchdog: $(ps -A -o PID,ARGS 2>/dev/null | awk '$2=="sh" && $3=="/data/adb/gateway/watchdog.sh"{print $1; exit}')"
+echo "哨兵 sentinel: $(cat $D/sentinel.pid 2>/dev/null | while read p; do kill -0 "$p" 2>/dev/null && echo $p; done || echo '未运行')"
 echo "App 进程    : $(pgrep -f com.dsh.gateway | head -1 || echo '未运行')"
 
 echo "======== 网络 ========"
@@ -45,3 +46,5 @@ echo "--- daemon ---"
 tail -3 $D/daemon.log 2>/dev/null
 echo "--- watchdog ---"
 tail -3 $D/watchdog.log 2>/dev/null
+echo "--- sentinel ---"
+tail -3 $D/sentinel.log 2>/dev/null
