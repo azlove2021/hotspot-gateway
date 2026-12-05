@@ -82,8 +82,13 @@ case "$cmd" in
       [ -z "$EXPIRE" ] && EXPIRE=0
       WEB=""
       [ -f "$D/.sub_webpage" ] && WEB=$(cat "$D/.sub_webpage" 2>/dev/null)
+      # 直接从配置数节点，避免解析输出失败导致 0
+      # 节点可能是单行 {name:...} 或多行 - name: 两种格式，数 proxies 段里的 name 最准
+      CNT_NOW=$(sed -n '/^proxies:/,/^[a-zA-Z_-]*:/p' "$D/config.yaml" 2>/dev/null | grep 'name:' | grep -vcE '剩余流量|套餐到期|官网|过期|流量')
+      case "$CNT_NOW" in ''|*[!0-9]*) CNT_NOW=0 ;; esac
+      [ "$CNT_NOW" -eq 0 ] && CNT_NOW=${SUB_COUNT:-0}
       printf '{"name":"%s","host":"%s","web":"%s","count":%s,"last":%s,"interval":%s,"next":%s,"now":%s,"up":%s,"down":%s,"total":%s,"expire":%s}\n' \
-        "$SUB_NAME" "$(mask_url "$SUB_URL")" "$WEB" "${SUB_COUNT:-0}" "${SUB_LAST:-0}" "${SUB_INTERVAL:-0}" "$NEXT" "$NOW" "$UP" "$DOWN" "$TOTAL" "$EXPIRE"
+        "$SUB_NAME" "$(mask_url "$SUB_URL")" "$WEB" "$CNT_NOW" "${SUB_LAST:-0}" "${SUB_INTERVAL:-0}" "$NEXT" "$NOW" "$UP" "$DOWN" "$TOTAL" "$EXPIRE"
     else
       echo '{"name":"","host":"","web":"","count":0,"last":0,"interval":0,"next":0,"now":0,"up":0,"down":0,"total":0,"expire":0}'
     fi
@@ -96,6 +101,10 @@ case "$cmd" in
     if [ "$NOW" -ge "$DUE" ]; then
       do_update
     fi
+    ;;
+  url)
+    load || { echo "ERR|没有已保存的订阅"; exit 2; }
+    echo "$SUB_URL"
     ;;
   setint)
     load || { echo "ERR|没有已保存的订阅"; exit 2; }
