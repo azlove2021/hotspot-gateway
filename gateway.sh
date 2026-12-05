@@ -16,6 +16,22 @@ LOG=$DIR/gateway.log
 log(){ printf '[%s] %s\n' "$(date '+%F %T')" "$*" >> $LOG; }
 
 # 启动阶段：供 App 轮询显示进度与最终结果
+# 启动失败计数：连续多轮失败才放弃自动重试，避免网络抖动一次就永久停摆
+record_fail(){
+  N=$(cat $DIR/fail_count 2>/dev/null)
+  case "$N" in ''|*[!0-9]*) N=0 ;; esac
+  N=$((N + 1))
+  echo "$N" > $DIR/fail_count 2>/dev/null
+  if [ "$N" -ge 10 ]; then
+    echo "stopped" > $DIR/last_state 2>/dev/null
+    log "连续启动失败 ${N} 次，已停止自动重试（App 里可手动再启动）"
+  else
+    log "启动失败第 ${N} 次，保留运行意图，稍后自动重试"
+  fi
+}
+
+clear_fail(){ rm -f $DIR/fail_count 2>/dev/null; }
+
 set_stage(){
   {
     echo "STAGE=$1"
@@ -119,7 +135,8 @@ start(){
   pkill -f "$DIR/watchdog.sh" 2>/dev/null
   pkill -x mihomo 2>/dev/null
   if iptables -t mangle -L PROXY_PREROUTING -n >/dev/null 2>&1 || ip rule show 2>/dev/null | grep -q 2025; then
-    sh $DIR/panic.sh >/dev/null 2>&1
+    # 只清规则，不改 last_state（keep），避免把"用户想运行"的意图抹掉
+    sh $DIR/panic.sh keep >/dev/null 2>&1
   fi
   rm -f $DIR/stopping
 
@@ -180,16 +197,18 @@ start(){
   selfcheck
   rc=$?
   if [ $rc -eq 1 ]; then
-    log "国内网络不通 → 回滚"
-    sh $DIR/panic.sh >/dev/null 2>&1
-    set_stage failed "自检失败：国内网络不通，已回滚"
+    log "国内网络不通 → 回滚（保留运行意图，稍后重试）"
+    sh $DIR/panic.sh keep >/dev/null 2>&1
+    record_fail
+    set_stage failed "自检失败：国内网络不通（会自动重试）"
     echo "❌ 自检失败（国内不通），已自动回滚，网络已恢复"
     return 2
   fi
   if [ $rc -eq 2 ]; then
-    log "境外不通 → 回滚"
-    sh $DIR/panic.sh >/dev/null 2>&1
-    set_stage failed "自检失败：节点不通，已回滚"
+    log "境外不通 → 回滚（保留运行意图，稍后重试）"
+    sh $DIR/panic.sh keep >/dev/null 2>&1
+    record_fail
+    set_stage failed "自检失败：节点不通（会自动重试）"
     echo "❌ 自检失败（节点不通），已自动回滚，网络已恢复"
     return 2
   fi
@@ -212,7 +231,8 @@ start(){
     set_stage ready "已启动，但出口未验证（节点可能不稳）"
   fi
 
-  # 记住"应该处于运行状态"，供 daemon 自愈与开机恢复使用
+  # 成功：清零失败计数，并记住"应该处于运行状态"
+  clear_fail
   echo "running" > $DIR/last_state
 
   # 5) 守护
@@ -231,7 +251,7 @@ case "$1" in
   start) start "$2";;
   stop)  touch $DIR/stopping; sh $DIR/panic.sh; echo "已停止";;
   panic) sh $DIR/panic.sh;;
-  restart) touch $DIR/stopping; sh $DIR/panic.sh >/dev/null 2>&1; sleep 1; start "$2";;
+  restart) touch $DIR/stopping; sh $DIR/panic.sh keep >/dev/null 2>&1; sleep 1; start "$2";;
   status)
     echo "mihomo: $(pgrep -x mihomo || echo 未运行)"
     echo "watchdog: $(pgrep -f watchdog.sh | head -1 || echo 未运行)"

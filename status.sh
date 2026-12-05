@@ -52,6 +52,9 @@ if [ -f "$D/startup.state" ]; then
   SEXIP=$(grep -oE '^EXIT_IP=.*' "$D/startup.state" 2>/dev/null | cut -d= -f2-)
 fi
 
+FAILC=$(cat "$D/fail_count" 2>/dev/null)
+case "$FAILC" in ''|*[!0-9]*) FAILC=0 ;; esac
+
 V6G="ON"
 grep -qx "OFF" "$D/v6guard.conf" 2>/dev/null && V6G="OFF"
 
@@ -84,5 +87,5 @@ fi
 [ -z "$DOWN" ] && DOWN=0
 [ -z "$CONNS" ] && CONNS=0
 
-printf '{"running":%s,"iface":"%s","net":"%s","ipv6":"%s","ipv6addr":"%s","clients":%s,"scope":"%s","up":%s,"down":%s,"conns":%s,"stage":"%s","msg":"%s","exitip":"%s","v6guard":"%s","ifaces":[%s],"assoc":[%s],"hosts":[%s]}\n' \
-  "$RUN" "$IF" "$NET" "$V6S" "$V6A" "$CLIENTS" "$SCOPE" "$UP" "$DOWN" "$CONNS" "$STAGE" "$SMSG" "$SEXIP" "$V6G" "$IFJ" "$CLJ" "$HOSTS"
+printf '{"running":%s,"iface":"%s","net":"%s","ipv6":"%s","ipv6addr":"%s","clients":%s,"scope":"%s","up":%s,"down":%s,"conns":%s,"stage":"%s","msg":"%s","exitip":"%s","v6guard":"%s","failcount":%s,"ifaces":[%s],"assoc":[%s],"hosts":[%s]}\n' \
+  "$RUN" "$IF" "$NET" "$V6S" "$V6A" "$CLIENTS" "$SCOPE" "$UP" "$DOWN" "$CONNS" "$STAGE" "$SMSG" "$SEXIP" "$V6G" "$FAILC" "$IFJ" "$CLJ" "$HOSTS"
