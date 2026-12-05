@@ -52,6 +52,12 @@ if [ -f "$D/startup.state" ]; then
   SEXIP=$(grep -oE '^EXIT_IP=.*' "$D/startup.state" 2>/dev/null | cut -d= -f2-)
 fi
 
+# 检测是否有其他 VPN/TUN 占用流量（会和网关抢默认路由）
+VPN=""
+for vi in tun0 tun1 utun0 wg0; do
+  if ip link show "$vi" >/dev/null 2>&1; then VPN="$vi"; break; fi
+done
+
 FAILC=$(cat "$D/fail_count" 2>/dev/null)
 case "$FAILC" in ''|*[!0-9]*) FAILC=0 ;; esac
 
@@ -87,5 +93,5 @@ fi
 [ -z "$DOWN" ] && DOWN=0
 [ -z "$CONNS" ] && CONNS=0
 
-printf '{"running":%s,"iface":"%s","net":"%s","ipv6":"%s","ipv6addr":"%s","clients":%s,"scope":"%s","up":%s,"down":%s,"conns":%s,"stage":"%s","msg":"%s","exitip":"%s","v6guard":"%s","failcount":%s,"ifaces":[%s],"assoc":[%s],"hosts":[%s]}\n' \
-  "$RUN" "$IF" "$NET" "$V6S" "$V6A" "$CLIENTS" "$SCOPE" "$UP" "$DOWN" "$CONNS" "$STAGE" "$SMSG" "$SEXIP" "$V6G" "$FAILC" "$IFJ" "$CLJ" "$HOSTS"
+printf '{"running":%s,"iface":"%s","net":"%s","ipv6":"%s","ipv6addr":"%s","clients":%s,"scope":"%s","up":%s,"down":%s,"conns":%s,"stage":"%s","msg":"%s","exitip":"%s","v6guard":"%s","failcount":%s,"vpn":"%s","ifaces":[%s],"assoc":[%s],"hosts":[%s]}\n' \
+  "$RUN" "$IF" "$NET" "$V6S" "$V6A" "$CLIENTS" "$SCOPE" "$UP" "$DOWN" "$CONNS" "$STAGE" "$SMSG" "$SEXIP" "$V6G" "$FAILC" "$VPN" "$IFJ" "$CLJ" "$HOSTS"
