@@ -49,6 +49,8 @@ echo "节点行数: $LINES"
 
 BAK="$CFG.bak.$(date +%s)"
 cp "$CFG" "$BAK"
+# 清理旧备份：只保留最近 3 个（原来无限增长，现网 159 个/32MB）
+ls -t "$CFG".bak.* 2>/dev/null | tail -n +4 | while read old; do rm -f "$old"; done
 
 # 替换 config.yaml 的 proxies 段
 awk -v newfile="$NEW" '

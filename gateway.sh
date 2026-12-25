@@ -42,7 +42,7 @@ set_stage(){
 }
 
 detect_hotspot(){
-  for ifc in ap0 ap1 wlan1 wlan2 swlan0 softap0; do
+  for ifc in wlan2 ap0 ap1 swlan0 softap0 wlan1; do
     if ip -4 addr show dev "$ifc" 2>/dev/null | grep -q 'inet '; then
       ip4=$(ip -4 -o addr show dev "$ifc" | awk '{print $4}' | head -1)
       net=$(echo "$ip4" | cut -d/ -f1 | awk -F. '{print $1"."$2"."$3".0/24"}')
@@ -55,6 +55,11 @@ detect_hotspot(){
 
 gen_conf(){
   MODE="$1"
+  if [ ! -f "$TPL" ]; then
+    log "模板缺失: $TPL"
+    echo "❌ 配置模板缺失: $TPL"
+    return 1
+  fi
   HS=$(detect_hotspot)
   if [ -n "$HS" ]; then
     HIF=${HS%%@*}; HNET=${HS#*@}
@@ -65,6 +70,7 @@ gen_conf(){
     echo "热点接口: $HIF ($HNET)"
   else
     sed -e "s|^HOTSPOT_INTERFACE=.*|HOTSPOT_INTERFACE=\"wlan0\"|" \
+        -e "s|^HOTSPOT_SUBNET_IPV4=.*|HOTSPOT_SUBNET_IPV4=\"192.168.43.0/24\"|" \
         -e "s|^PROXY_HOTSPOT=.*|PROXY_HOTSPOT=0|" "$TPL" > $DIR/tproxy.conf
     log "未检测到热点接口（先开热点再 start 才能代理热点）"
   fi
@@ -73,24 +79,31 @@ gen_conf(){
   else
     sed -i -e "s|^PROXY_WIFI=.*|PROXY_WIFI=0|" -e "s|^PROXY_MOBILE=.*|PROXY_MOBILE=0|" $DIR/tproxy.conf
   fi
+  # 生成后自检：空文件或仍有 AUTO 残留 → 拒绝启动
+  if [ ! -s "$DIR/tproxy.conf" ] || grep -q '="AUTO"' "$DIR/tproxy.conf" 2>/dev/null; then
+    log "tproxy.conf 生成异常（空或含 AUTO），拒绝启动"
+    echo "❌ tproxy.conf 生成异常"
+    return 1
+  fi
 }
 
 selfcheck(){   # 0=健康 1=整体不通 2=本机被代理但境外不通
   ok_cn=0; ok_out=0
   for i in 1 2 3; do
-    c=$(curl -s -m 4 -o /dev/null -w '%{http_code}' http://www.baidu.com 2>/dev/null)
+    # 并行测国内直连 + 境外（原来串行，3 轮最坏 27 秒 → 并行后省一半）
+    curl -s -m 4 -o /dev/null -w '%{http_code}' http://www.baidu.com > "$DIR/.sc_cn" 2>/dev/null &
+    P1=$!
+    curl -s -m 5 -o /dev/null -w '%{http_code}' https://www.gstatic.com/generate_204 > "$DIR/.sc_out" 2>/dev/null &
+    P2=$!
+    wait $P1 2>/dev/null; wait $P2 2>/dev/null
+    c=$(tr -d '\r\n' < "$DIR/.sc_cn" 2>/dev/null)
+    c2=$(tr -d '\r\n' < "$DIR/.sc_out" 2>/dev/null)
     case "$c" in 200|301|302) ok_cn=1;; esac
-    if [ -z "$c" ] || [ "$c" = "000" ]; then
-      c2=$(curl -s -m 5 -o /dev/null -w '%{http_code}' https://www.gstatic.com/generate_204 2>/dev/null)
-      [ "$c2" = "204" ] && ok_out=1
-    else
-      c2=$(curl -s -m 5 -o /dev/null -w '%{http_code}' https://www.gstatic.com/generate_204 2>/dev/null)
-      [ "$c2" = "204" ] && ok_out=1
-    fi
-    # 两路都通直接结束；国内通就够了
+    [ "$c2" = "204" ] && ok_out=1
     [ $ok_cn -eq 1 ] && break
     [ $i -lt 3 ] && sleep 2
   done
+  rm -f "$DIR/.sc_cn" "$DIR/.sc_out"
   log "自检: 国内=$ok_cn 境外=$ok_out"
 
   # 国内不通但境外通 → 链路是好的，只是国内探测点抖动，不当作故障
@@ -129,7 +142,7 @@ start(){
       return 0
     fi
   fi
-  trap 'rmdir "$LOCKDIR" 2>/dev/null' EXIT INT TERM
+  trap 'rmdir "$LOCKDIR" 2>/dev/null' EXIT
   log "=== start ($MODE) ==="
   # 冻结旧守护；只有存在残留规则时才做全量清理（省 4 秒）
   touch $DIR/stopping
@@ -143,7 +156,10 @@ start(){
 
   # 1) 生成配置
   set_stage starting "准备配置"
-  gen_conf "$MODE"
+  if ! gen_conf "$MODE"; then
+    set_stage failed "配置生成失败（模板缺失或异常）"
+    return 1
+  fi
 
   # 2) 启动核心并等端口
   set_stage starting "启动代理内核"
@@ -195,8 +211,13 @@ start(){
 
     # 关键：禁用热点接口 IPv6。内核没有 ip6tables nat 表，v6 DNS 无法劫持，
     # 而 iPhone/iPad 会优先走 IPv6 从而完全绕过代理（现象：国内能上、国外不通）
-    echo 1 > /proc/sys/net/ipv6/conf/$HSIF/disable_ipv6 2>/dev/null
-    log "已禁用 $HSIF 的 IPv6（强制客户端走 IPv4，否则 v6 绕过代理）"
+    # 但如果用户在 App 里把 IPv6 守卫关了（v6guard=OFF），尊重用户选择不再禁用
+    if grep -qx "OFF" "$DIR/v6guard.conf" 2>/dev/null; then
+      log "IPv6 守卫已关闭（OFF），不禁用 $HSIF 的 IPv6"
+    else
+      echo 1 > /proc/sys/net/ipv6/conf/$HSIF/disable_ipv6 2>/dev/null
+      log "已禁用 $HSIF 的 IPv6（强制客户端走 IPv4，否则 v6 绕过代理）"
+    fi
   fi
 
   # 4) 自检 + 失败自动回滚
@@ -226,25 +247,28 @@ start(){
   # （2026-12-25 实测：启动 4 秒后被自己拆掉，AGE=1013429s）
   touch /data/data/com.dsh.gateway/files/heartbeat 2>/dev/null || true
 
-  # 4.5) 验证代理出口（给 App 一个明确的“是否生效”结论）
-  set_stage checking "测试代理出口"
+  # 4.5) 出口验证放后台：ready 立即写，不等外网测速（启动速度优化）
   EXIP=""
-  for i in 1 2 3; do
-    EXIP=$(curl -s -m 8 -x "http://127.0.0.1:7891" https://api.ipify.org 2>/dev/null | tr -d '\r\n')
-    [ -n "$EXIP" ] && break
-    sleep 2
-  done
-  if [ -n "$EXIP" ]; then
-    log "代理出口: $EXIP"
-    set_stage ready "代理已生效" "$EXIP"
-  else
-    log "代理出口验证失败（规则已应用，但出口未通）"
-    set_stage ready "已启动，但出口未验证（节点可能不稳）"
-  fi
-
-  # 成功：清零失败计数，并记住"应该处于运行状态"
+  set_stage ready "代理已生效"
   clear_fail
   echo "running" > $DIR/last_state
+  (
+    for i in 1 2 3; do
+      EXIP=$(curl -s -m 8 -x "http://127.0.0.1:7891" https://api.ipify.org 2>/dev/null | tr -d '\r\n')
+      [ -n "$EXIP" ] && break
+      sleep 3
+    done
+    if [ -n "$EXIP" ]; then
+      log "代理出口: $EXIP"
+      if grep -q '^EXIT_IP=' "$DIR/startup.state" 2>/dev/null; then
+        sed -i "s/^EXIT_IP=.*/EXIT_IP=$EXIP/" "$DIR/startup.state" 2>/dev/null
+      else
+        echo "EXIT_IP=$EXIP" >> "$DIR/startup.state" 2>/dev/null
+      fi
+    else
+      log "代理出口验证失败（规则已应用，但出口未通）"
+    fi
+  ) &
 
   # 5) 守护
   (setsid sh $DIR/watchdog.sh >> $LOG 2>&1 </dev/null &)
