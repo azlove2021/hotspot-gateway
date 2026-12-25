@@ -22,9 +22,9 @@ record_fail(){
   case "$N" in ''|*[!0-9]*) N=0 ;; esac
   N=$((N + 1))
   echo "$N" > $DIR/fail_count 2>/dev/null
+  # 不再把 last_state 写成 stopped（那违反"只有用户点停止才 stopped"的设计）
   if [ "$N" -ge 10 ]; then
-    echo "stopped" > $DIR/last_state 2>/dev/null
-    log "连续启动失败 ${N} 次，已停止自动重试（App 里可手动再启动）"
+    log "连续启动失败 ${N} 次（保留运行意图，继续自动重试；App 里可手动停止）"
   else
     log "启动失败第 ${N} 次，保留运行意图，稍后自动重试"
   fi
@@ -105,6 +105,7 @@ selfcheck(){   # 0=健康 1=整体不通 2=本机被代理但境外不通
 
 start(){
   MODE="$1"
+  [ "$MODE" = "--all" ] && MODE="all"
 
   # 防并发：App 点击 + daemon 自愈可能同时触发。
   # 用 mkdir 的原子性做锁——flock 在 mksh 下不会把 fd 传给子进程，
@@ -165,7 +166,14 @@ start(){
 
   # 3) 应用 TPROXY 规则
   set_stage rules "应用分流规则（约 5 秒）"
-  sh $TP -d $DIR start >> $LOG 2>&1
+  if ! sh $TP -d $DIR start >> $LOG 2>&1; then
+    log "tproxy 规则安装失败 → 回滚"
+    sh $DIR/panic.sh keep >/dev/null 2>&1
+    record_fail
+    set_stage failed "分流规则安装失败"
+    echo "❌ 规则安装失败，已回滚"
+    return 3
+  fi
 
   # 3.5) 热点客户端 DNS 劫持：mangle 主链放行 53，nat 转给 mihomo DNS
   HSIF=$(detect_hotspot)

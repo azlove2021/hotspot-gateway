@@ -34,7 +34,7 @@ fi
 echo $$ > "$PIDFILE"
 log "daemon 启动 pid=$$"
 
-TICK=0
+TICK=1
 
 # 开机/重启恢复：上次是运行状态就自动把网关拉起来（等热点就绪）
 if [ "$(cat "$D/last_state" 2>/dev/null)" = "running" ] && ! pgrep -x mihomo >/dev/null 2>&1; then
@@ -64,7 +64,7 @@ while true; do
       CMD=$(cat "$APPD/cmd" 2>/dev/null)
       if [ -n "$CMD" ]; then
         # 加超时：长命令不能冻住整个守护（心跳/自愈/守卫全靠循环）
-        OUT=$(timeout 25 sh -c "$CMD" 2>&1)
+        OUT=$(timeout 90 sh -c "$CMD" 2>&1)
         printf '%s' "$OUT" > "$APPD/out"
         chmod 666 "$APPD/out" 2>/dev/null
         printf '%s' "$SEQ" > "$APPD/done"

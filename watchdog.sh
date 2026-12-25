@@ -40,8 +40,8 @@ while true; do
       FAIL=$((FAIL + 1))
       wlog "国内连通性异常（第 $FAIL 次，code=$code）"
       if [ "$FAIL" -ge 2 ]; then
-        wlog "连续异常 → 自动恢复"
-        sh $D/panic.sh >> $LOG 2>&1
+        wlog "连续异常 → 自动恢复（保留运行意图）"
+        sh $D/panic.sh keep >> $LOG 2>&1
         exit 0
       fi
     fi

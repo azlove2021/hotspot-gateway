@@ -57,9 +57,14 @@ do_update() {
   case "$CODE" in
     200|204) echo "OK|已更新，节点 $CNT 个（热重载）" ;;
     *)
-      echo "热重载失败($CODE)，改为重启"
-      sh $D/gateway.sh restart >/dev/null 2>&1
-      echo "OK|已更新，节点 $CNT 个（重启）"
+      # 只在网关确实在运行时才重启；用户手动停止(last_state!=running)的不该被订阅更新拉起
+      if [ "$(cat $D/last_state 2>/dev/null)" = "running" ] && pgrep -x mihomo >/dev/null 2>&1; then
+        echo "热重载失败($CODE)，改为重启"
+        sh $D/gateway.sh restart >/dev/null 2>&1
+        echo "OK|已更新，节点 $CNT 个（重启）"
+      else
+        echo "OK|已更新配置（网关未运行，不重启）"
+      fi
       ;;
   esac
 }

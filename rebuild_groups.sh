@@ -18,8 +18,8 @@ NAMES=$(sed -n '/^proxies:/,/^[a-zA-Z_-]*:/p' "$CFG" \
 CNT=$(printf '%s\n' "$NAMES" | awk 'NF' | wc -l)
 [ "$CNT" -lt 1 ] && { echo "ERR 没有解析到有效节点"; exit 2; }
 
-LIST=$(printf '%s\n' "$NAMES" | awk 'NF' | paste -sd, - 2>/dev/null)
-[ -z "$LIST" ] && LIST=$(printf '%s\n' "$NAMES" | awk 'NF{printf "%s%s", (n++?",":""), $0}')
+# 节点名用 YAML 单引号包裹并转义内部单引号：名字含 ": " 等字符时直接拼 flow YAML 会破坏解析
+LIST=$(printf '%s\n' "$NAMES" | awk 'NF' | awk '{ gsub(/\047/, "\047\047"); printf "%s\047%s\047", (n++?",":""), $0 }')
 
 echo "有效节点 $CNT 个"
 
