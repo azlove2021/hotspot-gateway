@@ -209,7 +209,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:12px;padd
   </div>
   <button class="btn ghost" id="bRestart" style="margin-bottom:12px">重启网关</button>
 
-  <div class="hint">默认只代理热点客户端，本机流量不受影响。<b>关闭 App 后 90 秒自动恢复默认网络。</b></div>
+  <div class="hint">默认只代理热点客户端，本机流量不受影响。<b>关闭 App 后 30 分钟自动恢复默认网络。</b></div>
 </div>
 
 <!-- ============ 节点 ============ -->
@@ -509,7 +509,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:12px;padd
       代理共享模式下，不认系统代理的 App（部分游戏、Netflix）走不了，这是代理模式的固有限制。要全局就得上 root 用网关模式。<br><br>
 
       <b>关掉 App 后 B 手机断网</b><br>
-      网关模式有 90 秒心跳保护，会主动恢复默认网络，不会锁死。<br><br>
+      网关模式有 30 分钟心跳保护，会主动恢复默认网络，不会锁死。<br><br>
 
       <b>想换节点</b><br>
       节点页 → 点任意节点即可切换；订阅更新用「导入订阅」或「从 FlClash 同步」。
@@ -538,7 +538,15 @@ const $ = s => document.querySelector(s) || _noop;
 const $$ = s => [...document.querySelectorAll(s)];
 let seq = 0; const pend = {};
 window.__cb = (id, out) => { const f = pend[id]; if (f) { delete pend[id]; f(out); } };
-const run = cmd => new Promise(res => { const id = ++seq; pend[id] = res; Native.cmd(cmd, id); });
+// 全局串行：daemon 单槽命令通道，并发 run() 会互相覆盖 seq（审计 P0-1）
+let _runChain = Promise.resolve();
+const run = cmd => {
+  const p = _runChain.then(() => new Promise(res => {
+    const id = ++seq; pend[id] = res; Native.cmd(cmd, id);
+  }));
+  _runChain = p.catch(() => {});
+  return p;
+};
 const bind = (sel, ev, fn) => { const el = $(sel); if (el) el[ev] = fn; };
 const API = 'http://127.0.0.1:9095';
 const GW = '/data/adb/gateway';
@@ -690,7 +698,7 @@ $('#bStart').onclick = async () => {
   $('#bStart').disabled = true;
   $('#bStart').innerHTML = '<span class="spin"></span> 启动中';
   toast('正在启动（约 5 秒）');
-  run(`(setsid sh ${GW}/gateway.sh start ${scope === 'all' ? '--all' : ''} >/dev/null 2>&1 &); echo bg`);
+  await run(`(setsid sh ${GW}/gateway.sh start ${scope === 'all' ? '--all' : ''} >/dev/null 2>&1 &); echo bg`);
   let done = false, failed = false, exip = '';
   for (let i = 0; i < 30; i++) {
     await new Promise(r => setTimeout(r, 800));
@@ -1009,6 +1017,10 @@ async function readSettings() {
   });
   const cfg = await run(`grep -E '^PROXY_IPV6' ${GW}/tproxy.conf 2>/dev/null`);
   $('#sV6').textContent = /PROXY_IPV6=1/.test(cfg) ? '开启' : (/=-1/.test(cfg) ? '禁用' : '关闭');
+  // P1-5: 回读代理范围，避免重启/保存把它静默改回"仅热点"
+  const scp = await run(`grep -E '^PROXY_WIFI=' ${GW}/tproxy.conf 2>/dev/null`);
+  const isAllScope = /PROXY_WIFI=1/.test(scp);
+  $$('#segScope button').forEach(b => b.classList.toggle('on', b.dataset.v === (isAllScope ? 'all' : 'hotspot')));
 }
 $('#bReadCfg').onclick = () => { readSettings(); loadV6Guard(); toast('已读取'); };
 

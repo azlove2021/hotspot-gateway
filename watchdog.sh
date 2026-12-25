@@ -26,7 +26,7 @@ while true; do
   # TPROXY 端口
   if ! ss -tln 2>/dev/null | grep -q ':7895'; then
     wlog "tproxy 端口 7895 消失 → 自动恢复"
-    sh $D/panic.sh >> $LOG 2>&1
+    sh $D/panic.sh keep >> $LOG 2>&1
     exit 0
   fi
 

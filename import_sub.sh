@@ -47,7 +47,8 @@ LINES=$(wc -l < "$NEW")
 echo "节点行数: $LINES"
 [ "$LINES" -lt 2 ] && { echo "ERR 没解析出节点"; exit 3; }
 
-cp "$CFG" "$CFG.bak.$(date +%s)"
+BAK="$CFG.bak.$(date +%s)"
+cp "$CFG" "$BAK"
 
 # 替换 config.yaml 的 proxies 段
 awk -v newfile="$NEW" '
@@ -58,6 +59,12 @@ awk -v newfile="$NEW" '
 ' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
 
 chmod 600 "$CFG"
+# 配置校验：替换后若 mihomo 加载不了，回退备份（否则之后每次启动都失败）
+if [ -x "$D/mihomo" ] && ! "$D/mihomo" -t -d "$D" >/dev/null 2>&1; then
+  echo "ERR 配置校验失败，回滚备份"
+  cp "$BAK" "$CFG" 2>/dev/null
+  exit 4
+fi
 CNT=$(grep -c "^  - {name:" "$CFG" 2>/dev/null || grep -c "^  - name:" "$CFG" 2>/dev/null)
 echo "已替换 proxies 段，节点条目: $CNT"
 

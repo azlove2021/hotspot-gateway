@@ -23,11 +23,11 @@ done
 [ -x /system/bin/sh ] || exit 0
 
 # 3) 启动守护（pidfile 由 daemon 自己校验，残留不会挡路）
-if ! ps -A -o ARGS 2>/dev/null | grep -q "^sh /data/adb/gateway/daemon.sh"; then
+if ! ps -A -o ARGS 2>/dev/null | grep -F "/data/adb/gateway/daemon.sh" | grep -qv grep; then
   setsid /system/bin/sh /data/adb/gateway/daemon.sh >/dev/null 2>&1 &
 fi
 
 # 4) 启动系统级哨兵（第三道防线，独立进程，5 分钟体检一次）
-if ! ps -A -o ARGS 2>/dev/null | grep -q "^sh /data/adb/gateway/sentinel.sh"; then
+if ! ps -A -o ARGS 2>/dev/null | grep -F "/data/adb/gateway/sentinel.sh" | grep -qv grep; then
   setsid /system/bin/sh /data/adb/gateway/sentinel.sh >/dev/null 2>&1 &
 fi

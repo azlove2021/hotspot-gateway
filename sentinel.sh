@@ -33,7 +33,8 @@ while true; do
   sleep "$INTERVAL"
 
   # 1) daemon 是否活着
-  DAEMON=$(ps -A -o ARGS 2>/dev/null | awk '$1=="sh" && $2=="/data/adb/gateway/daemon.sh"' | head -1)
+  # 不能按 $1=="sh" 匹配：实际启动是 /system/bin/sh /data/adb/gateway/daemon.sh
+  DAEMON=$(ps -A -o ARGS 2>/dev/null | grep -F "/data/adb/gateway/daemon.sh" | grep -v grep | head -1)
   if [ -z "$DAEMON" ]; then
     log "daemon 不在，重新拉起"
     rm -f "$D/daemon.pid"

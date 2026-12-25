@@ -152,7 +152,13 @@ public class MainActivity extends Activity {
         }
 
 
-        private long seq = 0;
+        // 单线程串行 + 单调序列：避免 JS 并发调用互相覆盖 cmd/seq（2026-12-25 审计 P0-1/P1-7）
+        private final java.util.concurrent.atomic.AtomicLong seqGen =
+            new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+        private final java.util.concurrent.ExecutorService cmdExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
+        private long nextSeq() { return seqGen.incrementAndGet(); }
 
         private String readFile(File f) {
             try (BufferedReader r = new BufferedReader(new java.io.FileReader(f))) {
@@ -174,11 +180,11 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void cmd(final String c, final int id) {
-            new Thread(new Runnable() {
+            cmdExec.execute(new Runnable() {
                 @Override
                 public void run() {
                     String out = null;
-                    long my = System.currentTimeMillis();
+                    long my = nextSeq();
                     writeFile(new File(getFilesDir(), "cmd"), c);
                     writeFile(new File(getFilesDir(), "seq"), String.valueOf(my));
                     long t0 = System.currentTimeMillis();
@@ -201,7 +207,7 @@ public class MainActivity extends Activity {
                         }
                     });
                 }
-            }).start();
+            });
         }
 
 
@@ -268,25 +274,16 @@ public class MainActivity extends Activity {
         /** 守护进程是否活着：写探针命令，3 秒内有无回执 */
         @JavascriptInterface
         public boolean daemonAlive() {
-            File seqF = new File(getFilesDir(), "seq");
-            File cmdF = new File(getFilesDir(), "cmd");
-            File doneF = new File(getFilesDir(), "done");
+            // daemon 每 5 秒写一次存活标记；15 秒内更新过就算活着。
+            // 不再走 cmd/seq 通道 —— 原来那种"写探针命令"会和正常命令互相覆盖（审计 P0-1）。
             try {
-                long probe = System.currentTimeMillis();
-                writeFile(cmdF, "echo __probe__");
-                writeFile(seqF, String.valueOf(probe));
-                long t0 = System.currentTimeMillis();
-                while (System.currentTimeMillis() - t0 < 3000) {
-                    String d = readFile(doneF);
-                    if (d != null && d.trim().equals(String.valueOf(probe))) {
-                        String out = readFile(new File(getFilesDir(), "out"));
-                        return out != null && out.contains("__probe__");
-                    }
-                    Thread.sleep(150);
-                }
-            } catch (Exception ignored) {
+                File f = new File(getFilesDir(), "daemon_alive");
+                if (!f.exists()) return false;
+                long age = System.currentTimeMillis() - f.lastModified();
+                return age < 15000;
+            } catch (Exception e) {
+                return false;
             }
-            return false;
         }
 
 
@@ -299,7 +296,8 @@ public class MainActivity extends Activity {
                 return "NO_ROOT|" + (id == null ? "su 不可用" : id.replace("\n", " "));
             }
             // 2) 已部署？
-            String chk = exec("test -f /data/adb/gateway/mihomo && echo DEPLOYED || echo MISSING");
+            // 已部署判定：核心+脚本+配置都得在（原来只看 mihomo，旧版/半截安装会被当成功）
+            String chk = exec("test -f /data/adb/gateway/mihomo && test -f /data/adb/gateway/gateway.sh && test -f /data/adb/gateway/config.yaml && echo DEPLOYED || echo MISSING");
             if (chk != null && chk.contains("DEPLOYED")) {
                 startDaemon();
                 return "OK|already";
@@ -327,10 +325,12 @@ public class MainActivity extends Activity {
                 "chmod 755 /data/adb/service.d/gw_daemon.sh; " +
                 "echo PROVISIONED";
             String out = exec(cmd);
+            // 成功判定必须实际验证文件（echo PROVISIONED 永远会执行）—— 审计 P1-2
+            String v = exec("test -x /data/adb/gateway/mihomo && test -f /data/adb/gateway/gateway.sh && test -f /data/adb/gateway/config.yaml && test -f /data/adb/service.d/gw_daemon.sh && echo VOK || echo VBAD");
+            if (v == null || !v.contains("VOK")) return "ERR|部署不完整: " + (v == null ? "su 无响应" : v.replace("\n", " "));
             // 5) 起守护
             startDaemon();
-            if (out != null && out.contains("PROVISIONED")) return "OK|deployed";
-            return "ERR|" + (out == null ? "复制失败" : out.replace("\n", " "));
+            return "OK|deployed";
         }
 
         private void startDaemon() {
@@ -387,15 +387,23 @@ public class MainActivity extends Activity {
                 if (dir == null) dir = getFilesDir();
                 dir.mkdirs();
                 File out = new File(dir, "hotspot-gateway-module.zip");
-                try (java.io.InputStream in = getAssets().open("seed.zip");
+                // 优先用已下载的模块包（assets/seed.zip 为减体积已不内嵌，审计 P1-1）
+                File dl = new File(getFilesDir(), "module.zip");
+                java.io.InputStream in;
+                if (dl.exists() && dl.length() > 1024 * 1024) {
+                    in = new java.io.FileInputStream(dl);
+                } else {
+                    in = getAssets().open("seed.zip");
+                }
+                try (java.io.InputStream src = in;
                      FileOutputStream o = new FileOutputStream(out)) {
                     byte[] buf = new byte[65536];
                     int n;
-                    while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                    while ((n = src.read(buf)) > 0) o.write(buf, 0, n);
                 }
                 return "OK|" + out.getAbsolutePath();
             } catch (Exception e) {
-                return "ERR|" + e;
+                return "ERR|没有可用模块包（先点下载模块包）: " + e;
             }
         }
 

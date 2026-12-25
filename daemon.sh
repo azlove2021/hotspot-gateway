@@ -54,10 +54,17 @@ while true; do
       ''|*[!0-9]*) SEQ=0 ;;
     esac
     if [ "$SEQ" -gt "$LAST_SEQ" ] 2>/dev/null; then
+      : # 正常递增
+    elif [ "$SEQ" -lt "$LAST_SEQ" ] 2>/dev/null && [ "$SEQ" -le 3 ]; then
+      # App 重装/清数据后 seq 回到 1：视作新序列起点，允许执行
+      LAST_SEQ=0
+    fi
+    if [ "$SEQ" -gt "$LAST_SEQ" ] 2>/dev/null; then
       LAST_SEQ=$SEQ
       CMD=$(cat "$APPD/cmd" 2>/dev/null)
       if [ -n "$CMD" ]; then
-        OUT=$(sh -c "$CMD" 2>&1)
+        # 加超时：长命令不能冻住整个守护（心跳/自愈/守卫全靠循环）
+        OUT=$(timeout 25 sh -c "$CMD" 2>&1)
         printf '%s' "$OUT" > "$APPD/out"
         chmod 666 "$APPD/out" 2>/dev/null
         printf '%s' "$SEQ" > "$APPD/done"
@@ -84,8 +91,22 @@ while true; do
     sh $D/sub_manager.sh check >> $LOG 2>&1
   fi
 
-  # ---------- 心跳看护：App 关了就把网络恢复 ----------
-  if pgrep -x mihomo >/dev/null 2>&1 && [ -f "$D/heartbeat_watch" ]; then
+  # ---------- 存活标记（App 的 daemonAlive 读它，不占命令通道）----------
+  if [ $((TICK % 5)) -eq 0 ]; then
+    echo "$(date +%s)" > "$APPD/daemon_alive" 2>/dev/null
+    chmod 644 "$APPD/daemon_alive" 2>/dev/null
+  fi
+
+  # ---------- 日志轮转（超过 1MB 转一份，避免无限增长）----------
+  if [ $((TICK % 3600)) -eq 0 ]; then
+    for lf in "$LOG" "$D/gateway.log" "$D/watchdog.log" "$D/sentinel.log"; do
+      SZ=$(wc -c < "$lf" 2>/dev/null)
+      [ "${SZ:-0}" -gt 1048576 ] && { mv "$lf" "$lf.1" 2>/dev/null; : > "$lf" 2>/dev/null; }
+    done
+  fi
+
+  # ---------- 心跳看护：App 关了就把网络恢复（10 秒一次即可，原来每秒跑）----------
+  if [ $((TICK % 10)) -eq 0 ] && pgrep -x mihomo >/dev/null 2>&1 && [ -f "$D/heartbeat_watch" ]; then
     if [ -f "$HB" ]; then
       MT=$(stat -c %Y "$HB" 2>/dev/null)
       case "$MT" in ''|*[!0-9]*) MT=0 ;; esac

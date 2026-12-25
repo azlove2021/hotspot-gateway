@@ -40,7 +40,7 @@ CLIENTS=0
 if [ -n "$IF" ]; then
   CLIENTS=$(ip neigh show dev "$IF" 2>/dev/null | grep -E '^[0-9]+\.' | grep -c lladdr)
   CLJ=$(ip neigh show dev "$IF" 2>/dev/null | grep -E '^[0-9]+\.' | grep lladdr | awk '{
-    printf "%s{\"ip\":\"%s\",\"mac\":\"%s\"}", (c>0?",":""), $1, $3; c++
+    printf "%s{\"ip\":\"%s\",\"mac\":\"%s\"}", (c>0?",":""), $1, $5; c++
   }')
 fi
 

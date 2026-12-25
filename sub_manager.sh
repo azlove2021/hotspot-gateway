@@ -39,9 +39,15 @@ do_update() {
   load || { echo "ERR|没有已保存的订阅"; return 2; }
   echo "更新订阅: $SUB_NAME"
   OUT=$(sh $D/import_sub.sh "$SUB_URL" 2>&1)
+  RC=$?
   echo "$OUT" | tail -5
   CNT=$(echo "$OUT" | grep -oE '节点 [0-9]+ 个' | grep -oE '[0-9]+' | head -1)
   [ -z "$CNT" ] && CNT=0
+  if [ $RC -ne 0 ]; then
+    # 导入失败：不 save（否则 CNT=0 覆盖旧数据、SUB_LAST=now 把这次失败当成功）
+    echo "ERR|导入失败(rc=$RC)，保留现有配置与计数"
+    return $RC
+  fi
   save "$SUB_URL" "$SUB_NAME" "$SUB_INTERVAL" "$CNT"
   # 优先热重载（不中断连接、不重启进程）；失败才退回重启
   CODE=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -m 8 \

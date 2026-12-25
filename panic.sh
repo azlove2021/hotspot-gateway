@@ -32,9 +32,9 @@ for fam in iptables ip6tables; do
 done
 
 # 4) 清策略路由
-ip rule del fwmark 20 table 2025 2>/dev/null
-ip rule del fwmark 20 2>/dev/null
-ip -6 rule del fwmark 20 table 2025 2>/dev/null
+while ip rule del fwmark 20 table 2025 2>/dev/null; do :; done
+while ip rule del fwmark 20 2>/dev/null; do :; done
+while ip -6 rule del fwmark 20 table 2025 2>/dev/null; do :; done
 ip route flush table 2025 2>/dev/null
 ip -6 route flush table 2025 2>/dev/null
 
@@ -48,10 +48,17 @@ for f in /proc/sys/net/ipv6/conf/all/disable_ipv6 /proc/sys/net/ipv6/conf/defaul
   [ -w "$f" ] && echo 0 > "$f" 2>/dev/null
 done
 
-# 5.5) 清热点 DNS 劫持规则
+# 5.5) 清热点 DNS 劫持规则（gateway.sh 加的是 -p udp 无 -m，必须同形匹配才能删掉）
 for ifc in wlan0 wlan1 wlan2 ap0 ap1 swlan0 softap0; do
-  while iptables -t nat -D PREROUTING -i "$ifc" -m udp -p udp --dport 53 -j REDIRECT --to-ports 5354 2>/dev/null; do :; done
-  while iptables -t nat -D PREROUTING -i "$ifc" -m tcp -p tcp --dport 53 -j REDIRECT --to-ports 5354 2>/dev/null; do :; done
+  while iptables -t nat -D PREROUTING -i "$ifc" -p udp --dport 53 -j REDIRECT --to-ports 5354 2>/dev/null; do :; done
+  while iptables -t nat -D PREROUTING -i "$ifc" -p tcp --dport 53 -j REDIRECT --to-ports 5354 2>/dev/null; do :; done
+  # grep 不到 mangle 的 RETURN 放行规则也会残留，一并清（v4+v6 两种协议/两种族）
+  while iptables -t mangle -D PREROUTING -i "$ifc" -p udp --dport 53 -j RETURN 2>/dev/null; do :; done
+  while iptables -t mangle -D PREROUTING -i "$ifc" -p tcp --dport 53 -j RETURN 2>/dev/null; do :; done
+  while ip6tables -t mangle -D PREROUTING -i "$ifc" -p udp --dport 53 -j RETURN 2>/dev/null; do :; done
+  while ip6tables -t mangle -D PREROUTING -i "$ifc" -p tcp --dport 53 -j RETURN 2>/dev/null; do :; done
+  while ip6tables -t nat -D PREROUTING -i "$ifc" -p udp --dport 53 -j REDIRECT --to-ports 5354 2>/dev/null; do :; done
+  while ip6tables -t nat -D PREROUTING -i "$ifc" -p tcp --dport 53 -j REDIRECT --to-ports 5354 2>/dev/null; do :; done
 done
 
 rm -f $D/heartbeat_watch
