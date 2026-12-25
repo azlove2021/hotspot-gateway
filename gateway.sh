@@ -214,6 +214,9 @@ start(){
   fi
 
   touch $DIR/heartbeat_watch
+  # 关键：重置心跳时间。否则 daemon 看到 11 天前的旧心跳会立刻判定"App 已死"→ panic
+  # （2026-12-25 实测：启动 4 秒后被自己拆掉，AGE=1013429s）
+  touch /data/data/com.dsh.gateway/files/heartbeat 2>/dev/null || true
 
   # 4.5) 验证代理出口（给 App 一个明确的“是否生效”结论）
   set_stage checking "测试代理出口"
